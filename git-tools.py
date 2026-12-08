@@ -2,6 +2,8 @@
 
 import json
 import os
+import shutil
+import stat
 import subprocess
 import sys
 import logging
@@ -10,6 +12,10 @@ from typing import Dict, List, Optional
 
 
 class GitTools:
+    # Backwards-compatible default hook set, used when "hooks_directory" is not
+    # specified in the configuration file.
+    DEFAULT_HOOKS_DIRECTORY = "hooks/git-commit-msg-resources/git-hooks"
+
     def __init__(self, config_file: str = "repositories.json", interactive: bool = False):
         """Initialise and configure"""
         self.config_file = config_file
@@ -18,6 +24,10 @@ class GitTools:
         self.base_url = self.config.get("base_url", "")
         self.checkout_directory = Path(self.config.get("checkout_directory", "."))
         self.repositories = self.config.get("repositories", [])
+        self.hooks_directory = self.config.get("hooks_directory", self.DEFAULT_HOOKS_DIRECTORY)
+        # git-tools.py's own directory, used to resolve hooks_directory regardless
+        # of the caller's current working directory.
+        self.script_directory = Path(__file__).resolve().parent
         
         # Setup logging
         logging.basicConfig(
@@ -204,22 +214,108 @@ class GitTools:
             else:
                 self.logger.info(f"{repo:<30} NOT FOUND")
 
+    def install_hooks(self) -> None:
+        """Install and activate native Git hooks in all configured local repositories.
+
+        Copies every regular file from the configured hook source directory
+        (``hooks_directory``, resolved relative to this script's location) into
+        each repository's ``.githooks`` directory, then points that
+        repository's local ``core.hooksPath`` at ``.githooks``.
+        """
+        # Resolve the hook source directory relative to git-tools.py, not the
+        # caller's current working directory.
+        hooks_source = (self.script_directory / self.hooks_directory).resolve()
+        self.logger.info(f"Using hook source directory: {hooks_source}")
+
+        if not hooks_source.exists():
+            self.logger.error(f"Hook source directory does not exist: {hooks_source}")
+            return
+        if not hooks_source.is_dir():
+            self.logger.error(f"Hook source path is not a directory: {hooks_source}")
+            return
+
+        hook_files = [entry for entry in hooks_source.iterdir() if entry.is_file()]
+        if not hook_files:
+            self.logger.error(f"Hook source directory contains no hook files: {hooks_source}")
+            return
+
+        self.logger.info(f"Starting install-hooks operation for {len(self.repositories)} repositories")
+        self.logger.info(f"Checkout directory: {self.checkout_directory}")
+
+        success_count = 0
+        skip_count = 0
+        error_count = 0
+
+        for repo in self.repositories:
+            self.logger.info(f"Processing repository: {repo}")
+
+            if not self._repo_exists(repo):
+                self.logger.warning(f"Repository {repo} does not exist or is not a git repository, skipping")
+                skip_count += 1
+                continue
+
+            repo_path = self._get_repo_path(repo)
+            hooks_target = repo_path / '.githooks'
+
+            try:
+                hooks_target.mkdir(parents=True, exist_ok=True)
+
+                for hook_file in hook_files:
+                    destination = hooks_target / hook_file.name
+                    shutil.copyfile(hook_file, destination)
+                    # Make hooks executable on POSIX systems; this is a no-op
+                    # concept on Windows, which does not use the executable bit.
+                    if os.name != 'nt':
+                        current_mode = destination.stat().st_mode
+                        destination.chmod(current_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            except OSError as error:
+                self.logger.error(f"Failed to copy hooks into {repo}: {error}")
+                error_count += 1
+                continue
+
+            success, output, error = self._run_command(
+                ['git', 'config', 'core.hooksPath', '.githooks'], cwd=str(repo_path)
+            )
+            if not success:
+                self.logger.error(f"Failed to set core.hooksPath for {repo}: {error}")
+                error_count += 1
+                continue
+
+            success, output, error = self._run_command(
+                ['git', 'config', '--get', 'core.hooksPath'], cwd=str(repo_path)
+            )
+            if not success or output.strip() != '.githooks':
+                self.logger.error(f"Failed to verify core.hooksPath for {repo} (got: '{output.strip()}')")
+                error_count += 1
+                continue
+
+            self.logger.info(f"Successfully installed hooks for {repo}")
+            success_count += 1
+
+        self.logger.info(
+            f"Install-hooks operation completed: {success_count} succeeded, "
+            f"{skip_count} skipped, {error_count} errors"
+        )
+
 
 def show_help():
     print("Git Tools")
     print("Manage multiple git repos for a project\n")
     
     print("Commands:")
-    print("  clone     Clone all repositories from config")
-    print("  update    Update all repositories (switch to main and pull)")
-    print("  status    Show status of all repositories")
+    print("  clone         Clone all repositories from config")
+    print("  update        Update all repositories (switch to main and pull)")
+    print("  status        Show status of all repositories")
+    print("  install-hooks Install and activate Git hooks in all configured local repositories")
 
     print("\nExamples:")
     print("  python3 git-tools.py clone")
     print("  python3 git-tools.py update")
     print("  python3 git-tools.py status")
+    print("  python3 git-tools.py install-hooks")
     print("  python3 git-tools.py --config work-repos.json clone")
     print("  python3 git-tools.py --config personal-repos.json update")
+    print("  python3 git-tools.py --config ado-repositories.json install-hooks")
     print("  python3 git-tools.py --interactive clone")
     print("  python3 git-tools.py --interactive --config azure-repos.json clone")
     
@@ -263,8 +359,8 @@ def main():
         args = [arg for arg in args if arg not in ["--interactive"]]
     
     # Check for valid command
-    if not args or args[0] not in ["clone", "update", "status"]:
-        print("Error: Please specify a valid command (clone, update, or status)")
+    if not args or args[0] not in ["clone", "update", "status", "install-hooks"]:
+        print("Error: Please specify a valid command (clone, update, status, or install-hooks)")
         print("Use --help for more information")
         sys.exit(1)
     
@@ -284,6 +380,8 @@ def main():
         gittools.update_repositories()
     elif mode == "status":
         gittools.list_repositories()
+    elif mode == "install-hooks":
+        gittools.install_hooks()
 
 
 if __name__ == "__main__":

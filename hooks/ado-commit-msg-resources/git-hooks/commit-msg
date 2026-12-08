@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Azure DevOps style, branch-based commit-msg hook.
+
+If the current branch name contains an ADO work-item number (with or without
+a leading ``#``, e.g. ``feature/48891-hca-prototype`` or
+``feature/#48891-hca-prototype``), the commit message must start with that
+exact number, written as ``#<digits>``, e.g.:
+
+    #48891 Add HCA prototype
+
+If the branch has no such number, the commit message must start with either
+``NOADO`` or any valid ``#<digits> <description>``, e.g.:
+
+    NOADO Update general documentation
+    #48891 Add HCA prototype
+
+``NOADO <description>`` is always accepted, regardless of the branch.
+Recognised automatically generated merge and revert messages are exempt.
+
+This hook validates format only. It does not contact Azure DevOps and does
+not confirm that the referenced work item actually exists.
+"""
+
+import re
+import subprocess
+import sys
+
+# A branch-name reference is one or more digits, optionally preceded by '#',
+# not embedded inside a longer alphanumeric run (so 'ABC48891test' does not
+# match, but 'feature/48891-x', 'feature/#48891-x' and 'Feature 48891 X' do).
+ADO_TICKET_PATTERN = re.compile(r"(?<![A-Za-z0-9])#?([0-9]+)(?![A-Za-z0-9])")
+
+# A valid 'NOADO <description>' commit message.
+NOADO_PATTERN = re.compile(r"^NOADO\s+\S.*")
+
+# A valid '#<digits> <description>' commit message, for any ticket number.
+GENERIC_TICKET_PATTERN = re.compile(r"^#[0-9]+\s+\S.*")
+
+# Automatically generated messages that are exempt from validation. The
+# exemption is anchored to the beginning of the first line.
+EXEMPT_PREFIXES = (
+    "Merge commit ",
+    "Merge branch ",
+    "Merge remote-tracking branch ",
+    "Merge pull request ",
+)
+REVERT_PREFIX = 'Revert "'
+
+
+def get_current_branch():
+    """Return the current branch name, or None if it can't be determined (e.g. detached HEAD)."""
+    try:
+        result = subprocess.run(
+            ["git", "symbolic-ref", "--short", "HEAD"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip()
+
+
+def extract_ado_ticket(branch):
+    """Return the numeric ADO work-item number (e.g. '48891') found in the branch name, or None."""
+    if not branch:
+        return None
+    match = ADO_TICKET_PATTERN.search(branch)
+    return match.group(1) if match else None
+
+
+def is_exempt(first_line):
+    """Return True if the first line is a recognised automatic merge/revert message."""
+    return first_line.startswith(EXEMPT_PREFIXES) or first_line.startswith(REVERT_PREFIX)
+
+
+def main():
+    if len(sys.argv) < 2:
+        print("commit-msg: ERROR! No commit message file supplied")
+        return 1
+
+    try:
+        with open(sys.argv[1], "r", encoding="utf-8") as message_file:
+            first_line = message_file.readline().rstrip("\n").rstrip("\r")
+    except OSError as error:
+        print(f"commit-msg: ERROR! Unable to read commit message file: {error}")
+        return 1
+
+    if is_exempt(first_line):
+        return 0
+
+    if NOADO_PATTERN.match(first_line):
+        return 0
+
+    ticket = extract_ado_ticket(get_current_branch())
+
+    if ticket:
+        ticket_pattern = re.compile(r"^#" + re.escape(ticket) + r"\s+\S.*")
+        if ticket_pattern.match(first_line):
+            return 0
+        print(
+            f"commit-msg: ERROR! The commit message must start with #{ticket} followed by a "
+            "description, or use NOADO followed by a description.\n"
+            "Examples:\n"
+            f"#{ticket} Add commit-message validation\n"
+            "NOADO Update general documentation"
+        )
+        return 1
+
+    if GENERIC_TICKET_PATTERN.match(first_line):
+        return 0
+
+    print(
+        "commit-msg: ERROR! No ADO work-item number was found in the branch name.\n"
+        "The commit message must start with NOADO followed by a description, or with an\n"
+        "ADO work-item number as #<digits> followed by a description.\n"
+        "Examples:\n"
+        "NOADO Update general documentation\n"
+        "#48891 Add commit-message validation"
+    )
+    return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
