@@ -85,8 +85,8 @@ Two hook sets are included in this repository:
   start with a Jira-style ticket number (e.g. `ABC-123`) or contain `Reviewer: <username>` on `master`. Used
   automatically when `hooks_directory` is not set in the config file.
 - **Azure DevOps (ADO) hook** - `hooks/ado-commit-msg-resources/git-hooks` - requires commit messages to
-  start with an ADO work-item number, e.g. `#46652 Add commit-message validation`. Automatically generated
-  `Merge`, `Merged PR`, `Revert "..."`, `fixup!` and `squash!` messages are exempt. This hook validates
+  start with an ADO work-item number, e.g. `46652 Add commit-message validation`. Automatically generated
+  merge and revert messages in the supported forms are exempt. This hook validates
   format only - it does not query Azure DevOps or confirm that the work item actually exists.
 
 Select a hook set with the optional `hooks_directory` property:

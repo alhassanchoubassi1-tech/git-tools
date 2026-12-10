@@ -4,15 +4,15 @@
 If the current branch name contains an ADO work-item number (with or without
 a leading ``#``, e.g. ``feature/48891-hca-prototype`` or
 ``feature/#48891-hca-prototype``), the commit message must start with that
-exact number, written as ``#<digits>``, e.g.:
+exact number, written as ``<digits> <description>``, e.g.:
 
-    #48891 Add HCA prototype
+    48891 Add HCA prototype
 
 If the branch has no such number, the commit message must start with either
-``NOADO`` or any valid ``#<digits> <description>``, e.g.:
+``NOADO`` or any valid ``<digits> <description>``, e.g.:
 
     NOADO Update general documentation
-    #48891 Add HCA prototype
+    48891 Add HCA prototype
 
 ``NOADO <description>`` is always accepted, regardless of the branch.
 Recognised automatically generated merge and revert messages are exempt.
@@ -33,8 +33,8 @@ ADO_TICKET_PATTERN = re.compile(r"(?<![A-Za-z0-9])#?([0-9]+)(?![A-Za-z0-9])")
 # A valid 'NOADO <description>' commit message.
 NOADO_PATTERN = re.compile(r"^NOADO\s+\S.*")
 
-# A valid '#<digits> <description>' commit message, for any ticket number.
-GENERIC_TICKET_PATTERN = re.compile(r"^#[0-9]+\s+\S.*")
+# A valid '<digits> <description>' commit message, for any ticket number.
+GENERIC_TICKET_PATTERN = re.compile(r"^[0-9]+\s+\S.*")
 
 # Automatically generated messages that are exempt from validation. The
 # exemption is anchored to the beginning of the first line.
@@ -97,14 +97,14 @@ def main():
     ticket = extract_ado_ticket(get_current_branch())
 
     if ticket:
-        ticket_pattern = re.compile(r"^#" + re.escape(ticket) + r"\s+\S.*")
+        ticket_pattern = re.compile(r"^" + re.escape(ticket) + r"\s+\S.*")
         if ticket_pattern.match(first_line):
             return 0
         print(
-            f"commit-msg: ERROR! The commit message must start with #{ticket} followed by a "
+            f"commit-msg: ERROR! The commit message must start with {ticket} followed by a "
             "description, or use NOADO followed by a description.\n"
             "Examples:\n"
-            f"#{ticket} Add commit-message validation\n"
+            f"{ticket} Add commit-message validation\n"
             "NOADO Update general documentation"
         )
         return 1
@@ -115,10 +115,10 @@ def main():
     print(
         "commit-msg: ERROR! No ADO work-item number was found in the branch name.\n"
         "The commit message must start with NOADO followed by a description, or with an\n"
-        "ADO work-item number as #<digits> followed by a description.\n"
+        "ADO work-item number as <digits> followed by a description.\n"
         "Examples:\n"
         "NOADO Update general documentation\n"
-        "#48891 Add commit-message validation"
+        "48891 Add commit-message validation"
     )
     return 1
 
